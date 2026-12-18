@@ -1,0 +1,17 @@
+{
+  "name": "enil-ai-subscription-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "demo": "node server.mjs --demo",
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}
