@@ -116,6 +116,15 @@ export function openStore(path, timezone) {
       throw error;
     }
   };
+  transaction(() => {
+    const columns = all('PRAGMA table_info(applications)');
+    if (!columns.some(column => column.name === 'launchUrl')) {
+      run("ALTER TABLE applications ADD COLUMN launchUrl TEXT NOT NULL DEFAULT ''");
+    }
+    if (!columns.some(column => column.name === 'thumbnailUrl')) {
+      run("ALTER TABLE applications ADD COLUMN thumbnailUrl TEXT NOT NULL DEFAULT ''");
+    }
+  });
   if (!all('PRAGMA table_info(licenses)').some(column => column.name === 'role')) {
     run("ALTER TABLE licenses ADD COLUMN role TEXT NOT NULL DEFAULT 'Member'");
   }

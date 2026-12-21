@@ -15,6 +15,7 @@ const icons = {
   analytics: '<path d="M3 3v18h18M8 16v-4m5 4V8m5 8V5"/>',
   pulse: '<path d="M2 12h5l3-7 4 14 3-7h5"/>',
   report: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8m-8 4h8"/>',
+  ledgers: '<path d="M6 17H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v2" opacity=".6"/><rect x="7" y="6" width="12" height="15" rx="1.5"/><path d="M10 10h6m-6 4h4m-4 3h2"/><circle cx="19" cy="18" r="4.5" fill="#182b48" stroke="none"/><path d="m16 18 2 2 4-4" stroke="#80e6bb" stroke-width="2"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m10 2-1 3-3 1-3 1 1 4-1 4 3 1 3 1 1 4h4l1-4 3-1 3-1-1-4 1-4-3-1-3-1-1-3Z"/>',
   search: '<circle cx="10.8" cy="10.8" r="6.5"/><path d="m16 16 4 4"/>',
@@ -986,18 +987,42 @@ window.addEventListener('hashchange', () => {
 boot();
 
 function applications() {
-  const rows = data.applications.map(item => {
+  const cards = data.applications.map(item => {
     const owner = data.users.find(user => user.id === item.ownerId);
     const attr = `data-id="${item.id}"`;
-    return [`<strong>${esc(item.name)}</strong>`, `<div class="feature-copy">${esc(item.features)}</div>`,
-      esc(teamName(item.teamId)), esc(owner?.name), badge(item.status),
-      writable() ? `<div class="report-actions">${button('Edit','application','','secondary',attr)}${button('Delete','remove-app','','danger',attr)}</div>` : ''];
+    const finance = teamName(item.teamId)?.toLowerCase() === 'finance';
+    const financeRecoHub = finance && item.name.trim().toLowerCase() === 'finance reco hub';
+    const fallback = financeRecoHub
+      ? '<img class="application-logo" src="/brands/finance-reco-hub.png" alt="">'
+      : icon(finance ? 'ledgers' : 'dashboard', finance ? 34 : 27);
+    const thumbnail = item.thumbnailUrl
+      ? `<img src="${esc(item.thumbnailUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
+    const launch = item.launchUrl && item.status !== 'Retired'
+      ? `<a class="button primary" href="${esc(item.launchUrl)}" target="_blank" rel="noopener noreferrer"
+          aria-label="Open ${esc(item.name)} (opens in a new tab)">Open application ${icon('upRight', 14)}</a>` : '';
+    const manage = writable() ? button('Edit','application','','secondary',attr) +
+      button('Delete','remove-app','','danger',attr) : '';
+    return `<article class="panel application-card">
+      <div class="application-thumbnail${finance ? ' finance' : ''}" aria-hidden="true">
+        ${fallback}${thumbnail}
+      </div>
+      <div class="application-copy">
+        <div class="application-title"><h2>${esc(item.name)}</h2>${badge(item.status)}</div>
+        <p>${esc(item.features)}</p>
+        <small>${[teamName(item.teamId), owner?.name].filter(Boolean).map(esc).join(' · ')}</small>
+      </div>
+      ${launch || manage ? `<div class="application-actions">${launch}${manage}</div>` : ''}
+    </article>`;
   });
-  return heading('In-house Applications','Track internally built tools, their features, and who maintains them.',
+  return heading('In-house Applications','Find and open your internal tools.',
     writable() ? button('Add application','application','plus','primary') : '') +
-    panel('Application directory', '', table(['Application','Built-in features','Department','Owner','Status',''],rows,
-      'No in-house applications yet','Applications will appear here once added.'));
+    (cards.length ? `<div class="application-list">${cards.join('')}</div>` :
+      `<div class="panel">${empty('No in-house applications yet','Applications will appear here once added.')}</div>`);
 }
+
+app.addEventListener('error', event => {
+  if (event.target.matches('.application-thumbnail img')) event.target.hidden = true;
+}, true);
 
 function applicationOwners(department) {
   const team = data.teams.find(item => item.name.toLowerCase() === department.trim().toLowerCase());
@@ -1022,7 +1047,9 @@ function applicationForm(item) {
     : 'Use your department. Select an owner or type a new name to add a member.';
   showDialog(item ? 'Edit application' : 'Add application',help,`<div class="form-grid">
     ${field('Application name',input('name',item?.name,'text','required maxlength="120"'),true)}
-    ${field('Built-in features',`<textarea rows="5" required maxlength="1500" name="features">${esc(item?.features)}</textarea>`,true)}
+    ${field('Description',`<textarea rows="3" required maxlength="1500" name="features">${esc(item?.features)}</textarea>`,true)}
+    ${field('Application URL',input('launchUrl',item?.launchUrl,'url','maxlength="2048" placeholder="https://app.example.com"'),true)}
+    ${field('Thumbnail URL (HTTPS)',input('thumbnailUrl',item?.thumbnailUrl,'url','maxlength="2048" placeholder="https://example.com/thumbnail.jpg"'),true)}
     ${field('Department',input('department',department,'text',`required maxlength="60" list="app-departments" ${admin() ? '' : 'readonly'}`))}
     <datalist id="app-departments">${departments.map(team => `<option value="${esc(team.name)}"></option>`).join('')}</datalist>
     ${field('Owner',input('ownerName',owner,'text','required list="app-owner-options"'))}

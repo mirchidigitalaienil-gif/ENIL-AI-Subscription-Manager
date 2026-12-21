@@ -30,7 +30,7 @@ const SESSION_AGE = 12 * 60 * 60;
 const dummyHash = passwordHash(randomBytes(32).toString('hex'));
 const loginAttempts = new Map();
 const brandFiles = ['enil-ai.svg','enil-icon.svg','chatgpt.svg','claude.svg','suno.svg',
-  'elevenlabs.svg','higgsfield.png','github-copilot.svg','notion-ai.svg','perplexity.svg','grammarly.svg'];
+  'elevenlabs.svg','higgsfield.png','github-copilot.svg','notion-ai.svg','perplexity.svg','grammarly.svg','finance-reco-hub.png'];
 const publicFiles = new Map([
   ...brandFiles.map(file => ['/brands/' + file, ['brands/' + file, file.endsWith('.svg') ? 'image/svg+xml' : 'image/png']]),
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -63,6 +63,14 @@ function clean(value, label, max = 120, optional = false) {
 function checkedPassword(value, optional = false) {
   check(typeof value === 'string' && (optional || value.length > 0) && value.length <= 128, 'Enter a password of at most 128 characters.');
   return value;
+}
+function applicationUrl(value, label, protocols) {
+  const input = clean(value, label, 2048, true);
+  if (!input) return '';
+  const url = URL.parse(input);
+  check(url && protocols.includes(url.protocol) && !url.username && !url.password,
+    `Enter a valid ${label.toLowerCase()} (${protocols.join(' or ')}).`);
+  return input;
 }
 function number(value, label, min, max, integer = true) {
   check(typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value)), `${label} must be ${integer ? 'a whole number' : 'a number'} from ${min} to ${max}.`);
@@ -649,6 +657,8 @@ async function handle(req, res) {
     check(method === (old ? 'PUT' : 'POST'), 'Invalid operation.', 405);
     const name = clean(body.name,'Application name');
     const features = clean(body.features,'Features',1500);
+    const launchUrl = applicationUrl(body.launchUrl ?? old?.launchUrl ?? '', 'Application URL', ['http:', 'https:']);
+    const thumbnailUrl = applicationUrl(body.thumbnailUrl ?? old?.thumbnailUrl ?? '', 'Thumbnail URL', ['https:']);
     const status = choice(body.status,['In development','Active','Retired'],'status');
     transaction(() => {
       let teamId;
@@ -674,7 +684,7 @@ async function handle(req, res) {
         check(matches.length <= 1,'More than one owner matches. Select the person from the suggestions.');
         ownerId = matches[0]?.id ?? insert('users',{name:ownerName,teamId,role:'Member'});
       }
-      const row = {name,features,teamId,ownerId,status};
+      const row = {name,features,teamId,ownerId,status,launchUrl,thumbnailUrl};
       if (old) update('applications',old.id,row);
       else insert('applications',row);
     });
@@ -776,7 +786,7 @@ const server = createServer((req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
   if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   handle(req, res).catch(error => {
     if (res.headersSent) { res.destroy(); return; }

@@ -354,6 +354,25 @@ dialog::backdrop { background: #211c3a60; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 .feature-copy { min-width: 170px; max-width: 440px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.application-list { display: grid; justify-items: start; gap: 14px; }
+.application-card {
+  width: min(100%, 330px); aspect-ratio: 1; min-height: 0; display: flex; flex-direction: column;
+  align-items: flex-start; gap: 12px; padding: clamp(12px, 2vw, 20px);
+}
+.application-thumbnail {
+  width: 56px; aspect-ratio: 1; flex: none; border-radius: 12px; position: relative; overflow: hidden;
+  display: grid; place-items: center; color: var(--accent); background: #efebff;
+}
+.application-thumbnail.finance { color: #fff; background: #182b48; }
+.application-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.application-thumbnail .application-logo { padding: 10px; object-fit: contain; filter: invert(1); }
+.application-copy { min-height: 0; width: 100%; overflow: auto; }
+.application-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.application-title h2 { font-size: 16px; overflow-wrap: anywhere; }
+.application-copy p { margin: 6px 0; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.application-copy small { color: var(--muted); }
+.application-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.application-actions a { text-decoration: none; }
 .smart-import { display:grid; gap:15px; min-width:0; grid-template-columns:minmax(0,1fr); scroll-margin-top:90px; }
 .smart-import select { max-width:240px; }
 .smart-import td input { padding:7px; border:1px solid var(--line); border-radius:6px; width:155px; }
