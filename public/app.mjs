@@ -514,7 +514,11 @@ function users() {
         const last = licenses.map(item => item.lastActive).filter(Boolean).sort().at(-1);
         return [`${admin() ? `<input type="checkbox" class="user-check" value="${user.id}" aria-label="Select ${esc(user.name)}">` : ''}<a class="tool-cell user-link" href="#users/${user.id}"><span class="avatar">${esc(initials(user.name))}</span><span><strong>${esc(user.name)}</strong><small>${esc(user.email)}</small></span></a>`,
           esc(teamName(user.teamId)), esc(roleLabel(user.role)), data.licenses.filter(item => item.userId === user.id && item.status === 'Listed').length, licenses.length, dateLabel(last),
-          admin() ? button('Edit', 'user', '', 'secondary', `data-id="${user.id}"`) : ''];
+          admin() ? [
+            button('Edit', 'user', '', 'secondary', `data-id="${user.id}"`),
+            user.id === actor().id ? '' : button('Delete', 'delete-user', '', 'danger',
+              `data-id="${user.id}" aria-label="Delete ${esc(user.name)}"`)
+          ].join(' ') : ''];
       }),'No users in this department','Add a user to start assigning licenses.'));
 }
 function currencySelect() {
@@ -612,7 +616,7 @@ function showDialog(title, description, body, kind, context = {}, submitLabel = 
     <button type="button" class="icon-button" data-action="close" aria-label="Close dialog">${icon('close')}</button></div>
     ${kind ? `<form data-form="${kind}" ${attributes(Object.fromEntries(Object.entries(context).map(([key,value]) => ['data-' + key,value])))}>
       <div class="dialog-body"><div class="form-message" role="alert" hidden></div>${body}</div>
-      <div class="dialog-footer">${button('Cancel','close')}<button type="submit" class="button ${kind === 'delete' ? 'danger solid' : 'primary'}">${esc(submitLabel)}</button></div></form>`
+      <div class="dialog-footer">${button('Cancel','close')}<button type="submit" class="button ${['delete', 'delete-user'].includes(kind) ? 'danger solid' : 'primary'}">${esc(submitLabel)}</button></div></form>`
       : `<div class="dialog-body">${body}</div>`}`;
   if (!modal.open) modal.showModal();
 }
@@ -791,7 +795,15 @@ document.addEventListener('click', async event => {
     else if (action === 'edit-team') teamForm(id);
     else if (action === 'team') showDialog('Add department','Create a team for subscription ownership and allocations.',
       field('Department name',input('name','','text','required maxlength="60"')),'team',{},'Add department');
-    else if (action === 'user') userForm(data.users.find(user => user.id === id));
+    else if (action === 'delete-user') {
+      const user = data.users.find(item => item.id === id);
+      const assignments = data.licenses.filter(item => item.userId === id);
+      const active = assignments.filter(item => item.status === 'Active').length;
+      showDialog('Delete user', `${user.name} (${user.email})`,
+        `<p>This permanently removes the account and ends its sessions.</p>
+        ${assignments.length ? `<p>All ${assignments.length} tool assignments will be removed, freeing ${active} active seats.</p>` : ''}`,
+        'delete-user', { id }, 'Delete user');
+    } else if (action === 'user') userForm(data.users.find(user => user.id === id));
     else if (action === 'dismiss') {
       control.disabled = true;
       await api(`/api/reminders/${id}/dismiss`,'POST');
@@ -927,6 +939,9 @@ document.addEventListener('submit', async event => {
       for (const key of ['teamId','ownerId','seats','cost']) fields[key] = Number(fields[key]);
       const response = await api('/api/subscriptions' + (id ? '/' + id : ''),id ? 'PUT' : 'POST',fields);
       if (!id) { location.hash = '#subscriptions/' + response.id; result = 'Subscription added.'; }
+    } else if (kind === 'delete-user') {
+      await api('/api/users/' + id, 'DELETE');
+      result = 'User deleted.';
     } else if (kind === 'delete') {
       await api('/api/subscriptions/' + id,'DELETE'); location.hash = '#subscriptions'; result = 'Subscription deleted.';
     } else if (kind === 'approval') {

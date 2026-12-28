@@ -307,6 +307,27 @@ function savePerson(actor, id, body) {
   });
 }
 
+function deletePerson(actor, id) {
+  mustAdmin(actor);
+  check(id !== actor.id, 'You cannot delete your own account.', 409);
+  transaction(() => {
+    existing('users', id, 'User');
+    const links = get(`
+      SELECT
+        EXISTS(SELECT 1 FROM subscriptions WHERE ownerId = ?) AS subscriptions,
+        EXISTS(SELECT 1 FROM applications WHERE ownerId = ?) AS applications,
+        EXISTS(SELECT 1 FROM approvals WHERE requesterId = ? OR reviewerId = ?) AS approvals,
+        EXISTS(SELECT 1 FROM documents WHERE uploadedBy = ?) AS documents
+    `, id, id, id, id, id);
+    check(!links.subscriptions && !links.applications,
+      'Reassign this user’s subscriptions and in-house applications before deleting them.', 409);
+    check(!links.approvals && !links.documents,
+      'This user is part of approval or billing history and must be retained.', 409);
+    run('DELETE FROM licenses WHERE userId=?', id);
+    run('DELETE FROM users WHERE id=?', id);
+  });
+}
+
 function approvalRequest(actor, sub, body) {
   owned(actor, sub);
   check(sub.status !== 'Cancelled', 'Restore the subscription before requesting approval.', 409);
@@ -708,6 +729,10 @@ async function handle(req, res) {
     return json(res, { ok: true }, 201);
   }
   let match = /^\/api\/users\/(\d+)$/.exec(pathname);
+  if (match && method === 'DELETE') {
+    deletePerson(actor, Number(match[1]));
+    return json(res, { ok: true });
+  }
   if (match && method === 'PUT') {
     savePerson(actor, Number(match[1]), await readBody(req));
     return json(res, { ok: true });
