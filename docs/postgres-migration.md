@@ -3,18 +3,29 @@
 Run on the server, in the new project folder. Do it in a quiet hour.
 Stop at the first error.
 
-## 1. Find how the app runs now
+## 1. Check how the app runs now
+
+It is not in Docker: it is a systemd user service, `enil-ai`, in
+`~/enil-ai-app`, opened at `http://10.158.204.57:8086`. Confirm that and note its
+settings:
 
 ```bash
-docker ps -a | grep -i enil
-ps aux | grep -E '[n]ode .*server\.mjs'
+systemctl --user cat enil-ai
+systemctl --user status enil-ai --no-pager
 ```
 
-Note how it is started (container, systemd, pm2 or by hand), which port and
-address it uses, its settings (`APP_ORIGIN`, `SECURE_COOKIES`, `APP_TIMEZONE`,
-`DB_PATH`), and where `enil.sqlite` is. The default is `data/enil.sqlite` in the
-app folder. If it is inside a container, it is wherever `docker inspect` shows
-the mount, or copy it out with `docker cp` after stopping the container.
+Note `DB_PATH`, `APP_ORIGIN`, `SECURE_COOKIES` and `APP_TIMEZONE`. Without
+`DB_PATH`, the database is `~/enil-ai-app/data/enil.sqlite`.
+
+Compare the server's code with this project's `main` branch. A difference means
+someone changed it on the server: bring that change over first.
+
+```bash
+cd ~/enil-ai-app && sha256sum server.mjs store.mjs report.mjs workbook.mjs public/*.mjs
+```
+
+Put the new code in a separate folder (for example `~/enil-ai-docker`) so the
+old install stays usable.
 
 ## 2. Settings
 
@@ -35,11 +46,12 @@ The old app is still running at this point.
 
 ## 4. Stop the old app and back up
 
-Stop it the way you found it in step 1, then copy the database files together:
+Stop it, then copy the database files together (use your `DB_PATH` if set):
 
 ```bash
+systemctl --user stop enil-ai
 mkdir -m 700 -p ~/enil-backup
-cp -a /path/to/data/enil.sqlite* ~/enil-backup/
+cp -a ~/enil-ai-app/data/enil.sqlite* ~/enil-backup/
 ```
 
 ## 5. Copy the data
@@ -53,7 +65,7 @@ rm -rf /tmp/enil-copy
 ```
 
 It prints the row count of every table and ends with `Copy complete.`
-If it fails, nothing is written to PostgreSQL; start the old app again.
+If it fails, nothing is written to PostgreSQL; run `systemctl --user start enil-ai`.
 
 ## 6. Start and check
 
@@ -63,15 +75,21 @@ docker compose ps
 docker compose logs --tail=30 web
 ```
 
-Sign in, check the subscriptions, users and teams, and open one invoice.
+Sign in, check the subscriptions, users and teams, and open one invoice. When it
+is right, stop the old service from starting at boot and taking the port back:
+
+```bash
+systemctl --user disable enil-ai
+```
 
 ## Roll back
 
 ```bash
 docker compose stop web
+systemctl --user enable --now enil-ai
 ```
 
-Start the old app again as before. Anything entered since step 4 is not in SQLite.
+Anything entered since step 4 is not in SQLite.
 
 ## Back up from now on
 
@@ -80,3 +98,6 @@ The old SQLite backup no longer covers new data. Schedule this:
 ```bash
 docker compose exec -T db pg_dump -U enil -Fc enil > ~/enil-backup/enil-$(date +%F).dump
 ```
+
+The server's nightly script `~/apps/backup-all` does not include this app. Add
+it there, or run the command above from cron.
