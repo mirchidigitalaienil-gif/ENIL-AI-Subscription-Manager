@@ -16,11 +16,10 @@ const secure = process.env.SECURE_COOKIES === '1';
 const timezone = process.env.APP_TIMEZONE || 'UTC';
 localDate(timezone);
 const project = fileURLToPath(new URL('.', import.meta.url));
-const dbPath = process.env.DB_PATH || resolve(project, 'data', demo ? 'demo.sqlite' : 'enil.sqlite');
-const store = openStore(dbPath, timezone);
+const store = openStore(process.env.DATABASE_URL, timezone);
 const { all, get, run, insert, transaction } = store;
 const mode = demo ? 'demo' : 'production';
-run("INSERT OR IGNORE INTO settings VALUES ('mode', ?)", mode);
+run("INSERT INTO settings VALUES ('mode', ?) ON CONFLICT DO NOTHING", mode);
 if (get("SELECT value FROM settings WHERE key='mode'").value !== mode) {
   throw new Error('Choose a separate database for demo and production mode.');
 }
@@ -208,17 +207,17 @@ function snapshot(actor) {
   const documents = billingFiles(actor);
   if (actor.role === 'Finance') return {
     actor, documents, settings:settings(), today:localDate(settings().timezone),
-    teams:all('SELECT id,name FROM teams'),
-    subscriptions:all('SELECT id,name,vendor,plan,teamId,currency FROM subscriptions')
+    teams:all('SELECT id,name FROM teams ORDER BY id'),
+    subscriptions:all('SELECT id,name,vendor,plan,teamId,currency FROM subscriptions ORDER BY id')
   };
   const config = settings();
   const today = localDate(config.timezone);
   const subs = all('SELECT * FROM subscriptions ORDER BY id').filter(sub => scope(actor, sub));
   const ids = new Set(subs.map(sub => sub.id));
-  const scopedRows = table => all(`SELECT * FROM ${table}`).filter(row => ids.has(row.subscriptionId));
+  const scopedRows = (table, order = 'id') => all(`SELECT * FROM ${table} ORDER BY ${order}`).filter(row => ids.has(row.subscriptionId));
   const approvals = scopedRows('approvals');
-  const allocations = scopedRows('allocations');
-  const licenseRows = all('SELECT licenses.*, users.teamId FROM licenses JOIN users ON users.id=licenses.userId')
+  const allocations = scopedRows('allocations', 'subscriptionId,teamId');
+  const licenseRows = all('SELECT licenses.*, users.teamId FROM licenses JOIN users ON users.id=licenses.userId ORDER BY subscriptionId,userId')
     .filter(row => ids.has(row.subscriptionId));
   const licenses = licenseRows.filter(row => actor.role === 'Member' ? row.userId === actor.id : teamAccess(actor, row.teamId))
     .map(row => ({...row,subscriptionEmail: ['Admin','Manager'].includes(actor.role) || row.userId === actor.id ? row.subscriptionEmail : null}));
@@ -427,7 +426,7 @@ function assignPeople(actor,body) {
 function importRow(actor, {name,values}) {
   const [a,b,c,d,e,f,g,h,i,j,k,l,m] = values;
   const team = label => {
-    const row = get('SELECT id FROM teams WHERE name=? COLLATE NOCASE',label);
+    const row = get('SELECT id FROM teams WHERE lower(name)=lower(?)',label);
     check(row,'Unknown team: '+label);
     return row.id;
   };
@@ -436,9 +435,9 @@ function importRow(actor, {name,values}) {
     check(row,'Unknown user: '+email);
     return row;
   };
-  const matches = (tool,plan,email) => all('SELECT * FROM subscriptions WHERE name=? COLLATE NOCASE AND plan=? COLLATE NOCASE AND ownerId=?',tool,plan,person(email).id);
+  const matches = (tool,plan,email) => all('SELECT * FROM subscriptions WHERE lower(name)=lower(?) AND lower(plan)=lower(?) AND ownerId=?',tool,plan,person(email).id);
   if (name === 'Teams') {
-    check(!get('SELECT id FROM teams WHERE name=? COLLATE NOCASE',a),'Team already exists.');
+    check(!get('SELECT id FROM teams WHERE lower(name)=lower(?)',a),'Team already exists.');
     insert('teams',{name:clean(a,'Team',60),color:'#7555e9'});
   } else if (name === 'Users') {
     choice(d,['Team Lead','Manager','Member','Viewer'],'role');
@@ -451,7 +450,7 @@ function importRow(actor, {name,values}) {
     const owner = person(d);
     const teamId = team(c);
     check(owner.teamId === teamId,'Owner must belong to the team.');
-    check(!get('SELECT id FROM applications WHERE name=? COLLATE NOCASE AND teamId=?',a,teamId),'Application already exists.');
+    check(!get('SELECT id FROM applications WHERE lower(name)=lower(?) AND teamId=?',a,teamId),'Application already exists.');
     insert('applications',{name:clean(a,'Application'),features:clean(b,'Features',1500),teamId,ownerId:owner.id,
       status:choice(e,['In development','Active','Retired'],'application status')});
   } else {
@@ -658,7 +657,7 @@ async function handle(req, res) {
     const team = existing('teams',Number(teamMatch[1]),'Team');
     const body = await readBody(req,1024*1024);
     const name = clean(body.name,'Team name',60);
-    check(!get('SELECT id FROM teams WHERE name=? COLLATE NOCASE AND id<>?',name,team.id),'Team already exists.');
+    check(!get('SELECT id FROM teams WHERE lower(name)=lower(?) AND id<>?',name,team.id),'Team already exists.');
     transaction(() => {
       update('teams',team.id,{name});
       if (body.userIds?.length) assignPeople(actor,{teamId:team.id,userIds:body.userIds});
@@ -687,7 +686,7 @@ async function handle(req, res) {
         teamId = existing('teams',number(body.teamId,'Department',1,1e9),'Department').id;
       } else {
         const department = clean(body.department,'Department',60);
-        teamId = get('SELECT id FROM teams WHERE name=? COLLATE NOCASE',department)?.id;
+        teamId = get('SELECT id FROM teams WHERE lower(name)=lower(?)',department)?.id;
         if (!teamId) {
           check(actor.role === 'Admin','Only an admin can add a new department.',403);
           teamId = insert('teams',{name:department,color:'#7555e9'});
@@ -701,7 +700,7 @@ async function handle(req, res) {
         ownerId = owner.id;
       } else {
         const ownerName = clean(body.ownerName,'Owner');
-        const matches = all('SELECT id FROM users WHERE teamId=? AND name=? COLLATE NOCASE',teamId,ownerName);
+        const matches = all('SELECT id FROM users WHERE teamId=? AND lower(name)=lower(?)',teamId,ownerName);
         check(matches.length <= 1,'More than one owner matches. Select the person from the suggestions.');
         ownerId = matches[0]?.id ?? insert('users',{name:ownerName,teamId,role:'Member'});
       }
@@ -756,7 +755,7 @@ async function handle(req, res) {
     const item = existing('reminders', Number(match[1]), 'Reminder');
     check(scope(actor, existing('subscriptions', item.subscriptionId, 'Subscription')), 'Reminder was not found.', 404);
     check(item.status === 'Sent', 'Only sent reminders can be dismissed.', 409);
-    run('INSERT OR IGNORE INTO dismissals VALUES (?,?,?)', actor.id, item.id, new Date().toISOString());
+    run('INSERT INTO dismissals VALUES (?,?,?) ON CONFLICT DO NOTHING', actor.id, item.id, new Date().toISOString());
     return json(res, { ok: true });
   }
   match = /^\/api\/subscriptions\/(\d+)(?:\/(approvals|allocations|licenses)(?:\/(\d+))?)?$/.exec(pathname);

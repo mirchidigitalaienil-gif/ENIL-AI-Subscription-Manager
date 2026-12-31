@@ -1,18 +1,18 @@
 # Enil AI — Subscription Detail Manager
 
-Enil AI tracks subscriptions, approvals, in-house applications, seat assignments, billing documents and spend in a shared SQLite workspace.
+Enil AI tracks subscriptions, approvals, in-house applications, seat assignments, billing documents and spend in a shared PostgreSQL database.
 
 ## Start locally
 
-Use Node.js 24 or later. From D:\enil-ai run npm.cmd ci once, then npm.cmd start. Open http://127.0.0.1:4173. Create the first administrator on initial local launch. Add departments in Teams, then assign yourself or another owner to a department in Users. Add subscriptions under Subscriptions.
+Use Node.js 24 or later. From D:\enil-ai run npm.cmd ci once, set DATABASE_URL to a PostgreSQL database (for example postgresql://enil:password@127.0.0.1:5432/enil), then npm.cmd start. Open http://127.0.0.1:4173. Create the first administrator on initial local launch. Add departments in Teams, then assign yourself or another owner to a department in Users. Add subscriptions under Subscriptions.
 
-The database persists in data/enil.sqlite. The legacy demo command opens the same workspace. Run npm.cmd test for isolated integration tests with temporary data.
+Tables are created on first start. To bring over an older SQLite workspace, see docs/postgres-migration.md. For tests, set TEST_DATABASE_URL to a throwaway PostgreSQL server whose user may create databases, then run npm.cmd test.
 
 ## Billing documents
 
 Open Billing documents, choose Upload document and select the subscription, or open Invoices & receipts under a subscription. Upload an invoice or payment receipt as PDF, PNG or JPEG, up to 10 MB each. Multiple files per subscription are supported. Billing documents lets authorized users search by subscription, team, file name, document type or uploader. View opens the original in another tab. Download saves a copy.
 
-Create a Finance account in Users and set a password. Signing in with this account opens the read-only billing library. Files are stored in SQLite, included in database backups and deleted with the parent subscription.
+Create a Finance account in Users and set a password. Signing in with this account opens the read-only billing library. Files are stored in PostgreSQL, included in database backups and deleted with the parent subscription.
 
 ## Access
 
@@ -34,7 +34,7 @@ Monthly run rate divides annual costs by twelve. Spending trends reconstruct sch
 
 ## Hosted deployment
 
-Set ADMIN_EMAIL and ADMIN_PASSWORD for the first launch on an empty database. Use a unique 12–128 character password. Supervise Node behind an HTTPS reverse proxy, set APP_ORIGIN to the public origin and SECURE_COOKIES=1. HOST and PORT default to 127.0.0.1 and 4173. Use persistent local storage for DB_PATH and schedule SQLite backups. APP_TIMEZONE defaults to UTC for a new workspace. Change an existing timezone in Settings.
+Set ADMIN_EMAIL and ADMIN_PASSWORD for the first launch on an empty database. Use a unique 12–128 character password. Supervise Node behind an HTTPS reverse proxy, set APP_ORIGIN to the public origin and SECURE_COOKIES=1. HOST and PORT default to 127.0.0.1 and 4173. Set DATABASE_URL and schedule pg_dump backups. compose.yaml runs the app and PostgreSQL in separate containers. Run one app instance only. APP_TIMEZONE defaults to UTC for a new workspace. Change an existing timezone in Settings.
 
 ## Data model
 
@@ -56,7 +56,7 @@ Set ADMIN_EMAIL and ADMIN_PASSWORD for the first launch on an empty database. Us
 ## Source files
 
 - server.mjs handles authentication, permissions, API routes, files and scheduling.
-- store.mjs contains SQLite tables, migrations, transactions and test fixtures.
+- store.mjs contains the PostgreSQL tables, transactions and test fixtures; db.mjs and db-worker.mjs run the queries.
 - workbook.mjs handles Excel templates and parsing. report.mjs generates CSV and PDF exports.
 - public/shared.mjs contains billing, status and date calculations.
 - public/index.html, public/style.css and public/app.mjs provide the browser interface.

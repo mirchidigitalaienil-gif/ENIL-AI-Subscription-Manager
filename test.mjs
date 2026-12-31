@@ -2,9 +2,8 @@ import ExcelJS from 'exceljs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
 import { test } from 'node:test';
 import { addDays, cycleTotal, displayStatus, localDate } from './public/shared.mjs';
 
@@ -15,9 +14,16 @@ test('calendar dates use the workspace timezone and billing cycles clamp month-e
 });
 
 test('demo API enforces access and persists the approval, seat, reminder, and reporting workflows', { timeout: 20000 }, async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'enil-test-'));
+  // Needs a PostgreSQL server whose user may create databases.
+  const server = process.env.TEST_DATABASE_URL;
+  assert.ok(server, 'Set TEST_DATABASE_URL to a throwaway PostgreSQL server.');
+  const database = 'enil_test_' + randomBytes(6).toString('hex');
+  const owner = new pg.Client({ connectionString: server });
+  await owner.connect();
+  await owner.query('CREATE DATABASE ' + database);
+  const databaseUrl = Object.assign(new URL(server), { pathname: '/' + database }).href;
   const child = spawn(process.execPath, ['server.mjs', '--demo'], {
-    env: { ...process.env, ENIL_TEST_FIXTURES: '1', DB_PATH: join(directory, 'test.sqlite'), PORT: '0', HOST: '127.0.0.1', SECURE_COOKIES: '0', APP_ORIGIN: '' }
+    env: { ...process.env, ENIL_TEST_FIXTURES: '1', DATABASE_URL: databaseUrl, PORT: '0', HOST: '127.0.0.1', SECURE_COOKIES: '0', APP_ORIGIN: '' }
   });
   let url;
   const ready = new Promise((resolve, reject) => {
@@ -33,7 +39,8 @@ test('demo API enforces access and persists the approval, seat, reminder, and re
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) { const closed = once(child,'exit'); child.kill(); await closed; }
-    await rm(directory, { recursive: true, force: true });
+    await owner.query(`DROP DATABASE ${database} WITH (FORCE)`);
+    await owner.end();
   });
   url = await ready;
   const req = (path, cookie, method = 'GET', body) => fetch(url + '/api' + path, {

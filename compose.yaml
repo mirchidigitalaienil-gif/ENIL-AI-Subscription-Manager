@@ -1,0 +1,53 @@
+# App and database in separate containers on a bridge network.
+# Moving existing data: see docs/postgres-migration.md before starting the app.
+name: enil-ai
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: enil
+      POSTGRES_USER: enil
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set in .env}
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C --encoding=UTF8"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks: [backend] # no published port
+    healthcheck:
+      # -h 127.0.0.1: not healthy while first-run setup is still going on.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U enil -d enil"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+
+  web:
+    build: .
+    image: enil-ai:latest
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://enil:${DB_PASSWORD:?set in .env}@db:5432/enil
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Kolkata}
+      SECURE_COOKIES: ${SECURE_COOKIES:-0}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports:
+      - "${APP_BIND:-127.0.0.1:4173}:4173"
+    networks: [backend, default]
+    logging: *logging
+
+networks:
+  backend:
+    internal: true
+
+volumes:
+  db-data:

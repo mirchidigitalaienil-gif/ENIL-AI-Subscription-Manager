@@ -1,6 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { connect } from './db.mjs';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { localDate, addDays, cycleTotal } from './public/shared.mjs';
 
@@ -13,128 +11,88 @@ export function passwordMatches(password, hash) {
   return timingSafeEqual(Buffer.from(hash), Buffer.from(passwordHash(password, hash.split(':')[0])));
 }
 
-export function openStore(path, timezone) {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
-  db.exec(`
-    PRAGMA foreign_keys = ON;
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-    CREATE TABLE IF NOT EXISTS teams (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, color TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE COLLATE NOCASE, teamId INTEGER REFERENCES teams(id), role TEXT NOT NULL, password TEXT);
-    CREATE TABLE IF NOT EXISTS subscriptions (
-      id INTEGER PRIMARY KEY, name TEXT NOT NULL, vendor TEXT NOT NULL, plan TEXT NOT NULL,
-      teamId INTEGER NOT NULL REFERENCES teams(id), ownerId INTEGER NOT NULL REFERENCES users(id),
-      startDate TEXT NOT NULL, endDate TEXT NOT NULL, renewalDate TEXT NOT NULL, billingCycle TEXT NOT NULL,
-      cost REAL NOT NULL, currency TEXT NOT NULL, seats INTEGER NOT NULL, status TEXT NOT NULL,
-      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS documents (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      subscriptionId INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL, filename TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL,
-      uploadedBy INTEGER NOT NULL REFERENCES users(id), uploadedAt TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS documents_subscription ON documents(subscriptionId);
-    CREATE TABLE IF NOT EXISTS approvals (
-      id INTEGER PRIMARY KEY, subscriptionId INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
-      requesterId INTEGER NOT NULL REFERENCES users(id), reviewerId INTEGER NOT NULL REFERENCES users(id),
-      startDate TEXT NOT NULL, endDate TEXT NOT NULL, status TEXT NOT NULL, requestComments TEXT NOT NULL,
-      reviewComments TEXT NOT NULL, requestedAt TEXT NOT NULL, reviewedAt TEXT
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS one_pending_approval ON approvals(subscriptionId) WHERE status = 'Pending';
-    CREATE TABLE IF NOT EXISTS allocations (
-      subscriptionId INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
-      teamId INTEGER NOT NULL REFERENCES teams(id), seats INTEGER NOT NULL, PRIMARY KEY(subscriptionId, teamId)
-    );
-    CREATE TABLE IF NOT EXISTS licenses (
-      subscriptionId INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
-      userId INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL, lastActive TEXT, role TEXT NOT NULL DEFAULT 'Member', PRIMARY KEY(subscriptionId, userId)
-    );
-    CREATE TABLE IF NOT EXISTS applications (
-      id INTEGER PRIMARY KEY, name TEXT NOT NULL, features TEXT NOT NULL,
-      teamId INTEGER NOT NULL REFERENCES teams(id), ownerId INTEGER NOT NULL REFERENCES users(id),
-      status TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS reminders (
-      id INTEGER PRIMARY KEY, subscriptionId INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL, targetDate TEXT NOT NULL, leadDays INTEGER NOT NULL, dueDate TEXT NOT NULL,
-      status TEXT NOT NULL, sentAt TEXT, closed INTEGER NOT NULL DEFAULT 0, UNIQUE(subscriptionId, kind, targetDate, leadDays)
-    );
-    CREATE TABLE IF NOT EXISTS dismissals (
-      userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      reminderId INTEGER NOT NULL REFERENCES reminders(id) ON DELETE CASCADE, dismissedAt TEXT NOT NULL, PRIMARY KEY(userId, reminderId)
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      token TEXT PRIMARY KEY, userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expiresAt INTEGER NOT NULL
-    );
-  `);
-  // Imported directory entries may lack emails, and contracts may be incomplete.
-  if (!db.prepare('PRAGMA table_info(subscriptions)').all().some(column => column.name === 'purpose')) {
-    db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
-    try {
-      for (const table of ['users','subscriptions']) {
-        const original = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table).sql;
-        const optional = table === 'users' ? ['email'] :
-          ['teamId','ownerId','startDate','endDate','renewalDate','cost','currency','seats'];
-        let schema = original.replace(table,table+'_next');
-        for (const field of optional) {
-          schema = schema.replace(new RegExp('('+field+' [A-Z ]+?) NOT NULL','i'),'$1');
-        }
-        db.exec(schema);
-        db.exec(`INSERT INTO ${table}_next SELECT * FROM ${table};
-          DROP TABLE ${table};
-          ALTER TABLE ${table}_next RENAME TO ${table};`);
-      }
-      db.exec("ALTER TABLE subscriptions ADD COLUMN purpose TEXT NOT NULL DEFAULT ''");
-      if (db.prepare('PRAGMA foreign_key_check').get()) throw Error('Invalid references during migration');
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    } finally {
-      db.exec('PRAGMA foreign_keys=ON');
-    }
-  }
-  const get = (sql, ...args) => db.prepare(sql).get(...args);
-  const all = (sql, ...args) => db.prepare(sql).all(...args);
-  const run = (sql, ...args) => db.prepare(sql).run(...args);
+const id = 'bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY';
+const SCHEMA = `
+  CREATE EXTENSION IF NOT EXISTS citext;
+  CREATE TABLE IF NOT EXISTS teams (id ${id}, name text UNIQUE NOT NULL, color text NOT NULL);
+  CREATE TABLE IF NOT EXISTS users (id ${id}, name text NOT NULL, email citext UNIQUE, teamId bigint REFERENCES teams(id), role text NOT NULL, password text);
+  CREATE TABLE IF NOT EXISTS subscriptions (
+    id ${id}, name text NOT NULL, vendor text NOT NULL, plan text NOT NULL,
+    teamId bigint REFERENCES teams(id), ownerId bigint REFERENCES users(id),
+    startDate text, endDate text, renewalDate text, billingCycle text NOT NULL,
+    cost double precision, currency text, seats bigint, status text NOT NULL,
+    createdAt text NOT NULL, updatedAt text NOT NULL, purpose text NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS documents (
+    id ${id}, subscriptionId bigint NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    kind text NOT NULL, filename text NOT NULL, mime text NOT NULL, content bytea NOT NULL,
+    uploadedBy bigint NOT NULL REFERENCES users(id), uploadedAt text NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS documents_subscription ON documents(subscriptionId);
+  CREATE TABLE IF NOT EXISTS approvals (
+    id ${id}, subscriptionId bigint NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    requesterId bigint NOT NULL REFERENCES users(id), reviewerId bigint NOT NULL REFERENCES users(id),
+    startDate text NOT NULL, endDate text NOT NULL, status text NOT NULL, requestComments text NOT NULL,
+    reviewComments text NOT NULL, requestedAt text NOT NULL, reviewedAt text
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS one_pending_approval ON approvals(subscriptionId) WHERE status = 'Pending';
+  CREATE TABLE IF NOT EXISTS allocations (
+    subscriptionId bigint NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    teamId bigint NOT NULL REFERENCES teams(id), seats bigint NOT NULL, PRIMARY KEY(subscriptionId, teamId)
+  );
+  CREATE TABLE IF NOT EXISTS licenses (
+    subscriptionId bigint NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    userId bigint NOT NULL REFERENCES users(id), status text NOT NULL, lastActive text,
+    role text NOT NULL DEFAULT 'Member', subscriptionEmail text, PRIMARY KEY(subscriptionId, userId)
+  );
+  CREATE TABLE IF NOT EXISTS applications (
+    id ${id}, name text NOT NULL, features text NOT NULL,
+    teamId bigint NOT NULL REFERENCES teams(id), ownerId bigint NOT NULL REFERENCES users(id),
+    status text NOT NULL, launchUrl text NOT NULL DEFAULT '', thumbnailUrl text NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL);
+  CREATE TABLE IF NOT EXISTS reminders (
+    id ${id}, subscriptionId bigint NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+    kind text NOT NULL, targetDate text NOT NULL, leadDays bigint NOT NULL, dueDate text NOT NULL,
+    status text NOT NULL, sentAt text, closed bigint NOT NULL DEFAULT 0, UNIQUE(subscriptionId, kind, targetDate, leadDays)
+  );
+  CREATE TABLE IF NOT EXISTS dismissals (
+    userId bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reminderId bigint NOT NULL REFERENCES reminders(id) ON DELETE CASCADE, dismissedAt text NOT NULL, PRIMARY KEY(userId, reminderId)
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token text PRIMARY KEY, userId bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE, expiresAt bigint NOT NULL
+  );
+`;
+
+export function openStore(url, timezone) {
+  const db = connect(url);
+  db.query(SCHEMA);
+  const get = (sql, ...args) => db.query(sql, args).rows[0];
+  const all = (sql, ...args) => db.query(sql, args).rows;
+  const run = (sql, ...args) => ({ changes: db.query(sql, args).rowCount });
+  // Returns the new id, or 0 for tables that have none.
   const insert = (table, row) => {
     const keys = Object.keys(row);
-    return Number(run(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, ...Object.values(row)).lastInsertRowid);
+    return get(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')}) RETURNING *`, ...Object.values(row)).id ?? 0;
   };
+  let inTransaction = false;
   const transaction = action => {
-    if (db.isTransaction) return action();
-    db.exec('BEGIN IMMEDIATE');
+    if (inTransaction) return action();
+    db.query('BEGIN');
+    inTransaction = true;
     try {
       const value = action();
-      db.exec('COMMIT');
+      db.query('COMMIT');
       return value;
     } catch (error) {
-      db.exec('ROLLBACK');
+      db.query('ROLLBACK');
       throw error;
+    } finally {
+      inTransaction = false;
     }
   };
-  transaction(() => {
-    const columns = all('PRAGMA table_info(applications)');
-    if (!columns.some(column => column.name === 'launchUrl')) {
-      run("ALTER TABLE applications ADD COLUMN launchUrl TEXT NOT NULL DEFAULT ''");
-    }
-    if (!columns.some(column => column.name === 'thumbnailUrl')) {
-      run("ALTER TABLE applications ADD COLUMN thumbnailUrl TEXT NOT NULL DEFAULT ''");
-    }
-  });
-  if (!all('PRAGMA table_info(licenses)').some(column => column.name === 'role')) {
-    run("ALTER TABLE licenses ADD COLUMN role TEXT NOT NULL DEFAULT 'Member'");
-  }
-  if (!all('PRAGMA table_info(licenses)').some(column => column.name === 'subscriptionEmail')) {
-    transaction(() => {
-      run('ALTER TABLE licenses ADD COLUMN subscriptionEmail TEXT');
-      run("UPDATE users SET role='Member' WHERE role='Viewer' AND email IS NULL AND password IS NULL");
-    });
-  }
-  run("INSERT OR IGNORE INTO settings VALUES ('timezone', ?), ('leadTimes', '[30,14,7,1]')", timezone);
+  run("INSERT INTO settings VALUES ('timezone', ?), ('leadTimes', '[30,14,7,1]') ON CONFLICT DO NOTHING", timezone);
   return { db, get, all, run, insert, transaction };
 }
 
